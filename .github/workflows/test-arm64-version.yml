@@ -1,0 +1,48 @@
+name: Test the Windows Arm64 version info
+
+on:
+  push:
+    branches: [test-arm64-version]
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select stable Rust
+        run: rustup target add aarch64-pc-windows-msvc --toolchain stable
+      - uses: ./.github/actions/build-rustnet
+        with:
+          target: aarch64-pc-windows-msvc
+          default-features: 'false'
+      - name: Check what signing needs
+        shell: pwsh
+        run: |
+          $exe = 'target/aarch64-pc-windows-msvc/release/rustnet.exe'
+          $info = (Get-Item $exe).VersionInfo
+          $info | Format-List ProductName, ProductVersion, FileVersion, OriginalFilename
+          $cargo = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'rustnet-monitor'
+          if ($info.ProductName -cne 'RustNet') { throw 'Wrong product name' }
+          if ($info.ProductVersion -cne "$($cargo.version).0") { throw "Wrong product version, expected $($cargo.version).0" }
+          if ($info.OriginalFilename -cne 'rustnet.exe') { throw 'Wrong original file name' }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 60) + 4)
+          if ($machine -ne 0xAA64) { throw 'Not an Arm64 file' }
+          Write-Host 'Name, version, original file name and architecture are right'
+      - name: Make the ZIP
+        id: archive
+        uses: ./.github/actions/package-archive
+        with:
+          binary: target/aarch64-pc-windows-msvc/release/rustnet.exe
+          target: aarch64-pc-windows-msvc
+          version: v0.0.0-test
+          format: zip
+      - name: Look into the ZIP
+        shell: pwsh
+        run: 7z l '${{ steps.archive.outputs.asset }}'
